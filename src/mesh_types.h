@@ -1,7 +1,5 @@
 #pragma once
 
-#include "segmentation_settings.h"
-
 #include <array>
 #include <cstdint>
 #include <vector>

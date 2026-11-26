@@ -1,5 +1,7 @@
 #include "segmentation_session.h"
 #include "segmentation.h"
+#include "seed_selection.h"
+#include "segment_merging.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -11,7 +13,42 @@ namespace segmesh
 {
 const std::vector<uint32_t>& SegmentationSession::activeSeeds(bool automatic) const
 {
+    if (hasSeedPreset())
+    {
+        return presetSeedTriangles_;
+    }
     return automatic ? automaticSeedTriangles : manualSeedTriangles;
+}
+
+bool SegmentationSession::hasSeedPreset() const
+{
+    return !activeSeedPresetName_.empty();
+}
+
+const std::string& SegmentationSession::activeSeedPresetName() const
+{
+    return activeSeedPresetName_;
+}
+
+void SegmentationSession::activateSeedPreset(std::string name, std::vector<uint32_t> seeds)
+{
+    activeSeedPresetName_ = std::move(name);
+    presetSeedTriangles_ = std::move(seeds);
+    automaticSeedPlanTriangles.clear();
+    automaticSeedTriangles.clear();
+    minimumAutomaticSeedCount_ = 1;
+}
+
+void SegmentationSession::editSeedPresetManually()
+{
+    manualSeedTriangles = presetSeedTriangles_;
+    clearSeedPreset();
+}
+
+void SegmentationSession::clearSeedPreset()
+{
+    activeSeedPresetName_.clear();
+    presetSeedTriangles_.clear();
 }
 
 const std::vector<uint32_t>& SegmentationSession::displayedTriangleLabels() const
@@ -150,7 +187,7 @@ void SegmentationSession::updateAutomaticStep(
     AutomaticStepAction action
 )
 {
-    if (!settings.automatic || !settings.stepByStep)
+    if (hasSeedPreset() || !settings.automatic || !settings.stepByStep)
     {
         return;
     }
@@ -187,6 +224,7 @@ void SegmentationSession::resetForMesh()
 {
     // Keep the requested step count across mesh changes; prefix selection clamps it.
     manualSeedTriangles.clear();
+    clearSeedPreset();
     automaticSeedPlanTriangles.clear();
     minimumAutomaticSeedCount_ = 1;
     automaticSeedTriangles.clear();
@@ -311,6 +349,7 @@ bool SegmentationSession::buildPreviewLabels(
     // plan completes stepping and enables the final Fine merge/cleanup passes.
     const bool automaticStepInProgress =
         settings.automatic
+        && !hasSeedPreset()
         && settings.stepByStep
         && seedTriangles.size() < automaticSeedPlanTriangles.size();
 

@@ -39,7 +39,7 @@ struct BorderSettings
     bool visible = true;
     SegmentBorderDisplayMode displayMode = SegmentBorderDisplayMode::Both;
     float fitTolerance = 0.01f;
-    float drawingTolerance = 0.1f;
+    float drawingTolerance = 0.001f;
     bool showControlPolygon = false;
 };
 }

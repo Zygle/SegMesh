@@ -227,8 +227,7 @@ bool segmentMeshRandomWalk(
     }
 
     std::vector<FaceGraphEdgeInfo> edges;
-    double averageDifference = 0.0;
-    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, averageDifference, error))
+    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, error))
     {
         return false;
     }
@@ -244,7 +243,7 @@ bool segmentMeshRandomWalk(
 
     for (const FaceGraphEdgeInfo& edge : edges)
     {
-        double weight = edge.edgeLength * std::exp(-(edge.difference / averageDifference));
+        double weight = edge.edgeLength * std::exp(-edge.difference);
         weight = std::max(weight, 1.0e-12);
 
         const int32_t row0 = rowIndices[static_cast<std::size_t>(edge.face0)];

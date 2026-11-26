@@ -5,10 +5,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <optional>
-#include <queue>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -77,6 +75,28 @@ uint32_t findSegmentRoot(std::vector<uint32_t>& parents, uint32_t segment)
     return root;
 }
 
+bool validateSegmentLabels(
+    const std::vector<uint32_t>& labels,
+    std::size_t faceCount,
+    std::string& error
+)
+{
+    if (labels.size() != faceCount)
+    {
+        error = "Segment label count does not match the face count.";
+        return false;
+    }
+    for (const uint32_t label : labels)
+    {
+        if (label >= faceCount)
+        {
+            error = "Segmentation labels contain an out-of-range segment id.";
+            return false;
+        }
+    }
+    return true;
+}
+
 void densifySegmentLabels(std::vector<uint32_t>& inOutTriangleLabels)
 {
     uint32_t labelCount = 0;
@@ -126,9 +146,8 @@ bool mergeSegmentsByBoundaryCost(
         return false;
     }
 
-    if (inOutTriangleLabels.size() != faceCount)
+    if (!validateSegmentLabels(inOutTriangleLabels, faceCount, error))
     {
-        error = "Segment label count does not match the face count.";
         return false;
     }
 
@@ -145,12 +164,10 @@ bool mergeSegmentsByBoundaryCost(
     }
 
     std::vector<FaceGraphEdgeInfo> edges;
-    double averageDifference = 0.0;
-    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, averageDifference, error))
+    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, error))
     {
         return false;
     }
-    (void)averageDifference;
 
     uint32_t initialSegmentCount = 0;
     for (const uint32_t label : inOutTriangleLabels)
@@ -162,15 +179,6 @@ bool mergeSegmentsByBoundaryCost(
     {
         error = "Segmentation labels are empty.";
         return false;
-    }
-
-    for (const uint32_t label : inOutTriangleLabels)
-    {
-        if (label >= initialSegmentCount)
-        {
-            error = "Segmentation labels contain an out-of-range segment id.";
-            return false;
-        }
     }
 
     std::vector<uint32_t> parents(initialSegmentCount, 0);
@@ -245,7 +253,7 @@ bool mergeSegmentsByBoundaryCost(
         }
 
         using MergeCandidate = std::tuple<double, uint32_t, uint32_t>;
-        std::priority_queue<MergeCandidate, std::vector<MergeCandidate>, std::greater<MergeCandidate> > queue;
+        std::optional<MergeCandidate> bestMerge;
 
         for (const auto& pairEntry : adjacentPairs)
         {
@@ -265,18 +273,21 @@ bool mergeSegmentsByBoundaryCost(
                 continue;
             }
 
-            queue.emplace(*relativeCost, segmentA, segmentB);
+            const MergeCandidate candidate{*relativeCost, segmentA, segmentB};
+            if (!bestMerge.has_value() || candidate < *bestMerge)
+            {
+                bestMerge = candidate;
+            }
         }
 
-        if (queue.empty())
+        if (!bestMerge.has_value())
         {
             break;
         }
 
-        const MergeCandidate bestMerge = queue.top();
-        const double bestCost = std::get<0>(bestMerge);
-        const uint32_t segmentA = std::get<1>(bestMerge);
-        const uint32_t segmentB = std::get<2>(bestMerge);
+        const double bestCost = std::get<0>(*bestMerge);
+        const uint32_t segmentA = std::get<1>(*bestMerge);
+        const uint32_t segmentB = std::get<2>(*bestMerge);
         if (bestCost > maxRelativeMergeCost)
         {
             break;
@@ -327,15 +338,13 @@ bool mergeSmallSegmentsByTriangleCount(
         error = "Cannot clean up small segments on an empty mesh.";
         return false;
     }
-    if (inOutTriangleLabels.size() != faceCount)
+    if (!validateSegmentLabels(inOutTriangleLabels, faceCount, error))
     {
-        error = "Segment label count does not match the face count.";
         return false;
     }
 
     std::vector<FaceGraphEdgeInfo> edges;
-    double averageDifference = 0.0;
-    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, averageDifference, error))
+    if (!buildFaceGraphEdges(mesh, segmentationModelType, edges, error))
     {
         return false;
     }
@@ -500,9 +509,8 @@ bool mergeAdjacentSegmentsByTriangles(
         error = "Mesh adjacency data is incomplete.";
         return false;
     }
-    if (inOutTriangleLabels.size() != faceCount)
+    if (!validateSegmentLabels(inOutTriangleLabels, faceCount, error))
     {
-        error = "Segment label count does not match the face count.";
         return false;
     }
     if (sourceTriangle >= faceCount || targetTriangle >= faceCount)

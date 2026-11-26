@@ -9,6 +9,8 @@ RendererUiActions drawRendererPanel(
     const std::vector<std::filesystem::path>& modelPaths,
     int selectedModelIndex,
     const std::filesystem::path& objPath,
+    const std::vector<std::string>& seedPresetNames,
+    const std::string& activeSeedPresetName,
     uint32_t vertexCount,
     uint32_t triangleCount,
     uint32_t seedTriangleCount,
@@ -150,6 +152,7 @@ RendererUiActions drawRendererPanel(
     ImGui::Checkbox("Automatic segmentation", &uiState.segmentation.automatic);
     if (uiState.segmentation.automatic)
     {
+        const bool fixedSeeds = !activeSeedPresetName.empty();
         int autoMode = static_cast<int>(uiState.segmentation.automaticMode);
         const char* autoModeLabels[] = {"Coarse", "Fine"};
         ImGui::Combo("Auto mode", &autoMode, autoModeLabels, IM_ARRAYSIZE(autoModeLabels));
@@ -161,9 +164,10 @@ RendererUiActions drawRendererPanel(
         const int maxSeedCount =
             uiState.segmentation.automaticMode == AutomaticSegmentationMode::Fine ? 200 : 64;
         automaticSeedCount = std::clamp(automaticSeedCount, minSeedCount, maxSeedCount);
+        ImGui::BeginDisabled(fixedSeeds);
         ImGui::SliderInt("Auto seed target", &automaticSeedCount, minSeedCount, maxSeedCount);
         ImGui::Checkbox("Step-by-step", &uiState.segmentation.stepByStep);
-        if (uiState.segmentation.stepByStep)
+        if (uiState.segmentation.stepByStep && !fixedSeeds)
         {
             if (ImGui::Button("Next step"))
             {
@@ -182,20 +186,35 @@ RendererUiActions drawRendererPanel(
             ImGui::Text("Active auto seeds: %d", std::max(automaticStepSeedCount, 1));
             ImGui::TextWrapped("Each disconnected part starts with a seed.");
         }
+        ImGui::EndDisabled();
+        if (fixedSeeds)
+        {
+            ImGui::TextWrapped("Saved seeds stay fixed while you change segmentation modes.");
+            if (uiState.segmentation.stepByStep)
+            {
+                ImGui::TextWrapped("Step controls are paused while a preset is loaded.");
+            }
+        }
 
         if (uiState.segmentation.automaticMode == AutomaticSegmentationMode::Coarse)
         {
-            ImGui::TextUnformatted("Coarse mode uses farthest-point geodesic seeding.");
+            ImGui::TextUnformatted(fixedSeeds
+                ? "Coarse mode uses the saved seed placement."
+                : "Coarse mode uses farthest-point geodesic seeding.");
         }
         else
         {
-            ImGui::TextWrapped(uiState.segmentation.model == SegmentationModelType::Engineering
-                ? "Fine mode spreads seeds across the surface with a bounded feature preference."
-                : "Fine mode uses feature-biased dense auto seeding.");
+            ImGui::TextWrapped(fixedSeeds
+                ? "Fine mode uses the saved seeds with the merge settings below."
+                : uiState.segmentation.model == SegmentationModelType::Engineering
+                    ? "Fine mode spreads seeds across the surface with a bounded feature preference."
+                    : "Fine mode uses feature-biased dense auto seeding.");
             ImGui::Checkbox("Merge fine segments", &uiState.segmentation.mergeFineSegments);
             if (uiState.segmentation.mergeFineSegments)
             {
-                const int maxMergedSegmentCount = std::max(automaticSeedCount, 1);
+                const int maxMergedSegmentCount = fixedSeeds
+                    ? std::max(static_cast<int>(seedTriangleCount), 1)
+                    : std::max(automaticSeedCount, 1);
                 uiState.segmentation.mergeTargetSegmentCount =
                     std::clamp(uiState.segmentation.mergeTargetSegmentCount, 1, maxMergedSegmentCount);
                 ImGui::SliderInt("Target regions", &uiState.segmentation.mergeTargetSegmentCount, 1, maxMergedSegmentCount);
@@ -272,7 +291,7 @@ RendererUiActions drawRendererPanel(
     }
 
     ImGui::Separator();
-    ImGui::BeginDisabled(uiState.segmentation.automatic || uiState.manualSegmentMerge);
+    ImGui::BeginDisabled(uiState.segmentation.automatic || uiState.manualSegmentMerge || !activeSeedPresetName.empty());
     if (ImGui::Button("Place random seed"))
     {
         actions.requestRandomSeed = true;
@@ -284,13 +303,84 @@ RendererUiActions drawRendererPanel(
     }
     ImGui::EndDisabled();
     ImGui::Text("Seed count: %u", seedTriangleCount);
-    if (uiState.segmentation.automatic)
+    if (!activeSeedPresetName.empty())
+    {
+        ImGui::Text("Loaded preset: %s", activeSeedPresetName.c_str());
+    }
+    else if (uiState.segmentation.automatic)
     {
         ImGui::TextUnformatted("Manual seed placement is disabled while automatic mode is enabled.");
     }
     else if (uiState.manualSegmentMerge)
     {
         ImGui::TextUnformatted("Seed placement is disabled while manual merge mode is enabled.");
+    }
+
+    ImGui::Separator();
+    ImGui::TextUnformatted("Seed presets");
+    ImGui::InputText("Preset name", uiState.seedPresetName.data(), uiState.seedPresetName.size());
+    ImGui::BeginDisabled(seedTriangleCount == 0);
+    if (ImGui::Button("Save preset"))
+    {
+        actions.requestSaveSeedPreset = true;
+    }
+    ImGui::EndDisabled();
+
+    const bool selectedPreset = uiState.selectedSeedPresetIndex >= 0
+        && static_cast<std::size_t>(uiState.selectedSeedPresetIndex) < seedPresetNames.size();
+    const char* selectedPresetLabel = selectedPreset
+        ? seedPresetNames[static_cast<std::size_t>(uiState.selectedSeedPresetIndex)].c_str()
+        : "Choose a preset";
+    if (ImGui::BeginCombo("Saved presets", selectedPresetLabel))
+    {
+        for (int index = 0; index < static_cast<int>(seedPresetNames.size()); ++index)
+        {
+            const bool selected = index == uiState.selectedSeedPresetIndex;
+            if (ImGui::Selectable(seedPresetNames[static_cast<std::size_t>(index)].c_str(), selected))
+            {
+                uiState.selectedSeedPresetIndex = index;
+            }
+            if (selected)
+            {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::BeginDisabled(!selectedPreset);
+    if (ImGui::Button("Load preset"))
+    {
+        actions.requestLoadSeedPreset = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!selectedPreset || seedTriangleCount == 0);
+    if (ImGui::Button("Overwrite selected"))
+    {
+        actions.requestOverwriteSeedPreset = true;
+    }
+    ImGui::EndDisabled();
+
+    if (!activeSeedPresetName.empty())
+    {
+        if (ImGui::Button("Edit seeds manually"))
+        {
+            actions.requestEditSeedPreset = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Regenerate automatically"))
+        {
+            actions.requestRegenerateSeedPreset = true;
+        }
+    }
+    if (!uiState.seedPresetStatus.empty())
+    {
+        const ImVec4 color = uiState.seedPresetStatusIsError
+            ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+            : ImVec4(0.55f, 0.9f, 0.65f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        ImGui::TextWrapped("%s", uiState.seedPresetStatus.c_str());
+        ImGui::PopStyleColor();
     }
     ImGui::End();
 

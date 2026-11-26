@@ -1,8 +1,7 @@
 #pragma once
 
 #include "mesh_types.h"
-#include "seed_selection.h"
-#include "segment_merging.h"
+#include "segmentation_settings.h"
 
 #include <cstdint>
 #include <string>

@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "camera.h"
+#include "obj_loader.h"
 
 #include <bgfx/platform.h>
 #include <GLFW/glfw3native.h>
@@ -27,19 +28,6 @@ void initializeMeshVertexLayout()
         .add(bgfx::Attrib::Normal, 4, bgfx::AttribType::Uint8, true, false)
         .add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Uint8, true, false)
         .end();
-}
-
-std::optional<std::filesystem::path> findFirstExisting(const std::vector<std::filesystem::path>& candidates)
-{
-    for (const std::filesystem::path& path : candidates)
-    {
-        if (std::filesystem::exists(path))
-        {
-            return path;
-        }
-    }
-
-    return std::nullopt;
 }
 
 std::optional<std::vector<uint8_t> > readBinaryFile(const std::filesystem::path& path)
@@ -431,6 +419,26 @@ bool Renderer::initialize(GLFWwindow* window, uint32_t width, uint32_t height, s
 
 bool Renderer::uploadMesh(const CpuMesh& mesh, GpuMesh& outMesh, std::string& error)
 {
+    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0)
+    {
+        error = "Mesh must contain vertices and complete triangles.";
+        return false;
+    }
+    if (mesh.vertices.size() > std::numeric_limits<uint32_t>::max() / sizeof(MeshVertex)
+        || mesh.indices.size() > std::numeric_limits<uint32_t>::max() / sizeof(uint32_t))
+    {
+        error = "Mesh exceeds the supported bgfx buffer size.";
+        return false;
+    }
+    for (const uint32_t index : mesh.indices)
+    {
+        if (index >= mesh.vertices.size())
+        {
+            error = "Mesh contains an out-of-range vertex index.";
+            return false;
+        }
+    }
+
     const bgfx::Memory* vmem = bgfx::copy(
         mesh.vertices.data(),
         static_cast<uint32_t>(mesh.vertices.size() * sizeof(MeshVertex))
@@ -476,26 +484,53 @@ bool Renderer::loadMesh(const CpuMesh& mesh, std::string& error)
     return true;
 }
 
-bool Renderer::setSeedTriangle(const CpuMesh& mesh, uint32_t triangleIndex, std::string& error)
+bool Renderer::setSeedTriangles(
+    const CpuMesh& mesh,
+    std::span<const uint32_t> triangleIndices,
+    std::string& error
+)
 {
+    error.clear();
     if (!initialized_ || !bgfx::isValid(gpuMesh_.vbh) || !bgfx::isValid(gpuMesh_.ibh))
     {
         error = "Renderer mesh must be loaded before selecting a seed triangle.";
         return false;
     }
 
-    const uint32_t triangleCount = static_cast<uint32_t>(mesh.indices.size() / 3);
-    if (triangleIndex >= triangleCount)
+    if (triangleIndices.empty())
     {
-        error = "Seed triangle index is out of range.";
+        clearSeedTriangle();
+        return true;
+    }
+    if (mesh.indices.size() % 3 != 0
+        || triangleIndices.size() > std::numeric_limits<uint32_t>::max() / (3 * sizeof(uint32_t)))
+    {
+        error = "Seed triangle data exceeds the supported buffer size or contains incomplete triangles.";
         return false;
     }
 
-    const uint32_t offset = triangleIndex * 3;
-    std::vector<uint32_t> newSeedTriangleIndices = seedTriangleIndices_;
-    newSeedTriangleIndices.push_back(mesh.indices[offset + 0]);
-    newSeedTriangleIndices.push_back(mesh.indices[offset + 1]);
-    newSeedTriangleIndices.push_back(mesh.indices[offset + 2]);
+    const std::size_t triangleCount = mesh.indices.size() / 3;
+    std::vector<uint32_t> newSeedTriangleIndices;
+    newSeedTriangleIndices.reserve(triangleIndices.size() * 3);
+    for (const uint32_t triangleIndex : triangleIndices)
+    {
+        if (triangleIndex >= triangleCount)
+        {
+            error = "Seed triangle index is out of range.";
+            return false;
+        }
+        const std::size_t offset = static_cast<std::size_t>(triangleIndex) * 3;
+        for (std::size_t corner = 0; corner < 3; ++corner)
+        {
+            const uint32_t index = mesh.indices[offset + corner];
+            if (index >= mesh.vertices.size())
+            {
+                error = "Seed triangle contains an out-of-range vertex index.";
+                return false;
+            }
+            newSeedTriangleIndices.push_back(index);
+        }
+    }
 
     const bgfx::Memory* imem = bgfx::copy(
         newSeedTriangleIndices.data(),

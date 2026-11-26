@@ -3,6 +3,7 @@
 #include "render_settings.h"
 #include "segmentation_settings.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -19,6 +20,10 @@ struct RendererUiState
 
     bool manualSegmentMerge = false;
     std::string modelLoadError;
+    std::array<char, 65> seedPresetName{};
+    int selectedSeedPresetIndex = -1;
+    std::string seedPresetStatus;
+    bool seedPresetStatusIsError = false;
 };
 
 struct RendererUiActions
@@ -32,12 +37,19 @@ struct RendererUiActions
     bool requestCancelMergeSelection = false;
     bool requestUndoManualMerge = false;
     bool requestResetManualMerges = false;
+    bool requestSaveSeedPreset = false;
+    bool requestOverwriteSeedPreset = false;
+    bool requestLoadSeedPreset = false;
+    bool requestEditSeedPreset = false;
+    bool requestRegenerateSeedPreset = false;
 };
 
 RendererUiActions drawRendererPanel(
     const std::vector<std::filesystem::path>& modelPaths,
     int selectedModelIndex,
     const std::filesystem::path& objPath,
+    const std::vector<std::string>& seedPresetNames,
+    const std::string& activeSeedPresetName,
     uint32_t vertexCount,
     uint32_t triangleCount,
     uint32_t seedTriangleCount,

@@ -175,6 +175,7 @@ add_executable(segmesh
   src/renderer.cpp
   src/select.cpp
   src/seed_selection.cpp
+  src/seed_presets.cpp
   src/segment_merging.cpp
   src/segmentation.cpp
   src/segmentation_session.cpp

@@ -314,6 +314,22 @@ bool loadObjMesh(const std::filesystem::path& filePath, CpuMesh& outMesh, std::s
         return false;
     }
 
+    if (mesh.n_vertices() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max())
+        || mesh.n_faces() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max())
+        || mesh.n_faces() > std::numeric_limits<uint32_t>::max() / 3)
+    {
+        error = "OBJ exceeds the supported mesh size: " + filePath.string();
+        return false;
+    }
+    for (const OpenMeshTriMesh::VertexHandle vh : mesh.vertices())
+    {
+        if (!toEigen(mesh.point(vh)).allFinite())
+        {
+            error = "OBJ contains a non-finite vertex position: " + filePath.string();
+            return false;
+        }
+    }
+
     if (!ioOptions.check(OpenMesh::IO::Options::VertexNormal))
     {
         mesh.update_face_normals();
@@ -336,10 +352,20 @@ bool loadObjMesh(const std::filesystem::path& filePath, CpuMesh& outMesh, std::s
     const Eigen::Vector3f maxPos = positions.rowwise().maxCoeff();
     const Eigen::Vector3f center = 0.5f * (minPos + maxPos);
     const float maxExtent = (maxPos - minPos).maxCoeff();
+    if (!center.allFinite() || !std::isfinite(maxExtent))
+    {
+        error = "OBJ bounds exceed the supported coordinate range: " + filePath.string();
+        return false;
+    }
     const float scale = maxExtent > 1.0e-6f ? (2.0f / maxExtent) : 1.0f;
 
     positions.colwise() -= center;
     positions *= scale;
+    if (!positions.allFinite())
+    {
+        error = "OBJ normalization produced a non-finite vertex position: " + filePath.string();
+        return false;
+    }
 
     std::vector<Eigen::Vector3f> preprocessedPositions(vertexCount);
     outMesh.canonicalPositions.resize(vertexCount);

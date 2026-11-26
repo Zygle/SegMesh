@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,11 @@ public:
 
     bool initialize(GLFWwindow* window, uint32_t width, uint32_t height, std::string& error);
     bool loadMesh(const CpuMesh& mesh, std::string& error);
-    bool setSeedTriangle(const CpuMesh& mesh, uint32_t triangleIndex, std::string& error);
+    bool setSeedTriangles(
+        const CpuMesh& mesh,
+        std::span<const uint32_t> triangleIndices,
+        std::string& error
+    );
     bool setTriangleGroups(
         const CpuMesh& mesh,
         const std::vector<uint32_t>& triangleGroups,

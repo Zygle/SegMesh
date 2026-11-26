@@ -43,11 +43,16 @@ public:
     std::vector<uint32_t> automaticSeedTriangles;
 
     const std::vector<uint32_t>& activeSeeds(bool automatic) const;
+    bool hasSeedPreset() const;
+    const std::string& activeSeedPresetName() const;
+    void activateSeedPreset(std::string name, std::vector<uint32_t> seeds);
+    void editSeedPresetManually();
+    void clearSeedPreset();
     const std::vector<uint32_t>& displayedTriangleLabels() const;
     uint32_t displayedRegionCount() const;
     uint32_t displayedTinyRegionCount() const;
     void clearDisplayedPreview();
-    // Call only after the triangle groups and border overlay have been uploaded.
+    // Call after the triangle groups have been uploaded; smoothed borders are optional.
     void publishPreviewLabels(std::vector<uint32_t> triangleLabels);
     std::size_t manualMergeCount() const;
     std::optional<uint32_t> selectedMergeLabel() const;
@@ -133,6 +138,8 @@ private:
     uint64_t meshGeneration_ = 1;
     int automaticStepSeedCount_ = 1;
     uint32_t minimumAutomaticSeedCount_ = 1;
+    std::vector<uint32_t> presetSeedTriangles_;
+    std::string activeSeedPresetName_;
     std::vector<uint32_t> displayedTriangleLabels_;
     uint32_t displayedRegionCount_ = 0;
     uint32_t displayedTinyRegionCount_ = 0;

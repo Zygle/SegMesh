@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mesh_types.h"
+#include "segmentation_settings.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -39,7 +40,6 @@ bool buildFaceGraphEdges(
     const CpuMesh& mesh,
     SegmentationModelType segmentationModelType,
     std::vector<FaceGraphEdgeInfo>& outEdges,
-    double& outAverageDifference,
     std::string& error
 );
 }

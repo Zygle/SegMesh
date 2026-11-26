@@ -65,6 +65,29 @@ segmesh::Float3 toFloat3(const Eigen::Vector3d& point)
     };
 }
 
+segmesh::Float3 evaluateCubic(const std::array<segmesh::Float3, 4>& controls, double t)
+{
+    if (t <= 0.0)
+    {
+        return controls.front();
+    }
+    if (t >= 1.0)
+    {
+        return controls.back();
+    }
+    std::array<Eigen::Vector3d, 4> work = {
+        toEigen(controls[0]), toEigen(controls[1]), toEigen(controls[2]), toEigen(controls[3]),
+    };
+    for (std::size_t remaining = work.size() - 1; remaining > 0; --remaining)
+    {
+        for (std::size_t index = 0; index < remaining; ++index)
+        {
+            work[index] = (1.0 - t) * work[index] + t * work[index + 1];
+        }
+    }
+    return toFloat3(work.front());
+}
+
 bool isFinite(const segmesh::Float3& point)
 {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
@@ -341,13 +364,12 @@ bool fitCubicWithTangents(
         return false;
     }
 
-    const std::span<const segmesh::Float3> cubic(outControlPoints);
     double squaredErrorSum = 0.0;
     for (std::size_t index = 0; index < points.size(); ++index)
     {
         const double fitError = pointDistance(
             points[index],
-            segmesh::evaluateBezier(cubic, parameters[index])
+            evaluateCubic(outControlPoints, parameters[index])
         );
         if (!std::isfinite(fitError))
         {

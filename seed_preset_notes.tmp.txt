@@ -1,0 +1,29 @@
+Temporary seed preset implementation notes
+
+SeedPresetStore in src/seed_presets.h and src/seed_presets.cpp handles files.
+It hashes normalized canonical vertex positions and ordered triangle topology
+into a sixteen-digit signature. The files live in
+assets/seed_presets/<signature>/ when the assets directory is available, or
+beside an externally loaded OBJ when no assets directory is found.
+
+Each .seeds file starts with SEGMESH_SEEDS 1, then a mesh signature, face count,
+seed count, and one ordered triangle index per seed. Saving rejects empty,
+duplicate, invalid, or out-of-range lists. Loading verifies the full header,
+mesh identity, count, indices, and trailing data before changing session data.
+Names are 1-64 ASCII letters, numbers, spaces, underscores, or hyphens without
+leading or trailing spaces. Save refuses an existing name; Overwrite selected
+replaces one explicitly. A temporary file is renamed into place after writing.
+
+SegmentationSession owns the active preset name and seed list. Saved seeds
+take priority over manual and automatic seeds. Mode changes keep those seeds
+fixed while the solver and Fine merging settings can change. Step controls and
+automatic seed count are disabled during a loaded preset. Edit seeds manually
+copies them to manual placement; Regenerate automatically resumes generation.
+Switching models clears the loaded preset. Saving records only the currently
+active seeds, including an active prefix in step-by-step mode. Segmentation
+settings and manual merge history are not stored.
+
+The preset name input forwards GLFW text, editing keys, and clipboard events
+to ImGui. Loading a preset enables the segmentation preview automatically.
+
+No test files, builds, automated checks, or commits are part of this change.

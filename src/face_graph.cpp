@@ -220,6 +220,30 @@ bool validateFaceGraphData(
                 error = "Mesh adjacency contains an invalid edge length or concavity scale.";
                 return false;
             }
+
+            const auto nearlyEqual = [](float a, float b)
+            {
+                return std::abs(static_cast<double>(a) - b)
+                    <= 1.0e-6 * std::max({std::abs(static_cast<double>(a)),
+                        std::abs(static_cast<double>(b)), 1.0e-12});
+            };
+            const FaceAdjacency& reverse = mesh.faceAdjacency[static_cast<std::size_t>(neighbor)];
+            bool reciprocal = false;
+            for (std::size_t reverseSlot = 0; reverseSlot < reverse.neighbors.size(); ++reverseSlot)
+            {
+                if (reverse.neighbors[reverseSlot] == static_cast<int32_t>(face)
+                    && nearlyEqual(adjacency.edgeLengths[slot], reverse.edgeLengths[reverseSlot])
+                    && nearlyEqual(adjacency.concavityScales[slot], reverse.concavityScales[reverseSlot]))
+                {
+                    reciprocal = true;
+                    break;
+                }
+            }
+            if (!reciprocal)
+            {
+                error = "Mesh adjacency must be reciprocal with consistent shared-edge data.";
+                return false;
+            }
         }
     }
     return true;
@@ -229,12 +253,10 @@ bool buildFaceGraphEdges(
     const segmesh::CpuMesh& mesh,
     segmesh::SegmentationModelType segmentationModelType,
     std::vector<FaceGraphEdgeInfo>& outEdges,
-    double& outAverageDifference,
     std::string& error
 )
 {
     outEdges.clear();
-    outAverageDifference = 0.0;
     error.clear();
 
     const uint32_t faceCount = static_cast<uint32_t>(mesh.indices.size() / 3);
@@ -270,7 +292,6 @@ bool buildFaceGraphEdges(
     }
 
     // Disconnected isolated faces form a valid graph with no merge candidates.
-    outAverageDifference = 1.0;
     return true;
 }
 

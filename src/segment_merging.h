@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mesh_types.h"
+#include "segmentation_settings.h"
 
 #include <cstdint>
 #include <string>

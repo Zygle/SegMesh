@@ -4,6 +4,7 @@
 #include "select.h"
 #include "segmentation.h"
 #include "segmentation_session.h"
+#include "seed_presets.h"
 #include "ui.h"
 
 #include <GLFW/glfw3.h>
@@ -31,7 +32,6 @@ constexpr float kMinCameraDistance = 1.0f;
 constexpr float kMaxCameraDistance = 10.0f;
 
 double g_scrollDelta = 0.0;
-int g_inputChar = -1;
 
 void onScroll(GLFWwindow*, double, double yoffset)
 {
@@ -40,7 +40,56 @@ void onScroll(GLFWwindow*, double, double yoffset)
 
 void onChar(GLFWwindow*, unsigned int codepoint)
 {
-    g_inputChar = static_cast<int>(codepoint);
+    ImGui::GetIO().AddInputCharacter(codepoint);
+}
+
+void onKey(GLFWwindow*, int key, int, int action, int modifiers)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    const bool pressed = action != GLFW_RELEASE;
+    io.AddKeyEvent(ImGuiMod_Shift, (modifiers & GLFW_MOD_SHIFT) != 0);
+    io.AddKeyEvent(ImGuiMod_Ctrl, (modifiers & GLFW_MOD_CONTROL) != 0);
+    io.AddKeyEvent(ImGuiMod_Alt, (modifiers & GLFW_MOD_ALT) != 0);
+    io.AddKeyEvent(ImGuiMod_Super, (modifiers & GLFW_MOD_SUPER) != 0);
+    if (action == GLFW_REPEAT)
+    {
+        return;
+    }
+
+    ImGuiKey imguiKey = ImGuiKey_None;
+    switch (key)
+    {
+    case GLFW_KEY_BACKSPACE: imguiKey = ImGuiKey_Backspace; break;
+    case GLFW_KEY_DELETE: imguiKey = ImGuiKey_Delete; break;
+    case GLFW_KEY_LEFT: imguiKey = ImGuiKey_LeftArrow; break;
+    case GLFW_KEY_RIGHT: imguiKey = ImGuiKey_RightArrow; break;
+    case GLFW_KEY_HOME: imguiKey = ImGuiKey_Home; break;
+    case GLFW_KEY_END: imguiKey = ImGuiKey_End; break;
+    case GLFW_KEY_ENTER: imguiKey = ImGuiKey_Enter; break;
+    case GLFW_KEY_TAB: imguiKey = ImGuiKey_Tab; break;
+    case GLFW_KEY_ESCAPE: imguiKey = ImGuiKey_Escape; break;
+    case GLFW_KEY_A: imguiKey = ImGuiKey_A; break;
+    case GLFW_KEY_C: imguiKey = ImGuiKey_C; break;
+    case GLFW_KEY_V: imguiKey = ImGuiKey_V; break;
+    case GLFW_KEY_X: imguiKey = ImGuiKey_X; break;
+    case GLFW_KEY_Y: imguiKey = ImGuiKey_Y; break;
+    case GLFW_KEY_Z: imguiKey = ImGuiKey_Z; break;
+    default: break;
+    }
+    if (imguiKey != ImGuiKey_None)
+    {
+        io.AddKeyEvent(imguiKey, pressed);
+    }
+}
+
+const char* getClipboardText(ImGuiContext*)
+{
+    return glfwGetClipboardString(static_cast<GLFWwindow*>(ImGui::GetPlatformIO().Platform_ClipboardUserData));
+}
+
+void setClipboardText(ImGuiContext*, const char* text)
+{
+    glfwSetClipboardString(static_cast<GLFWwindow*>(ImGui::GetPlatformIO().Platform_ClipboardUserData), text);
 }
 
 float wrapAngle(float angle)
@@ -168,18 +217,7 @@ bool syncDisplayedSeedTriangles(
     std::string& error
 )
 {
-    renderer.clearSeedTriangle();
-    for (const uint32_t triangleIndex : seedTriangles)
-    {
-        if (!renderer.setSeedTriangle(mesh, triangleIndex, error))
-        {
-            renderer.clearSeedTriangle();
-            return false;
-        }
-    }
-
-    error.clear();
-    return true;
+    return renderer.setSeedTriangles(mesh, seedTriangles, error);
 }
 
 void clearSegmentationPreview(
@@ -200,6 +238,7 @@ bool syncAutomaticSeedPrefix(
     std::string& error
 )
 {
+    const std::vector<uint32_t> previousSeeds = session.automaticSeedTriangles;
     if (!session.selectAutomaticSeedPrefix(
             uiState.segmentation,
             error
@@ -212,8 +251,7 @@ bool syncAutomaticSeedPrefix(
 
     if (!syncDisplayedSeedTriangles(renderer, mesh, session.automaticSeedTriangles, error))
     {
-        session.automaticSeedTriangles.clear();
-        renderer.clearSeedTriangle();
+        session.automaticSeedTriangles = previousSeeds;
         clearSegmentationPreview(renderer, session);
         return false;
     }
@@ -255,6 +293,14 @@ bool refreshBorderPreview(
     std::string& error
 )
 {
+    error.clear();
+    if (!uiState.borders.visible
+        || uiState.borders.displayMode == segmesh::SegmentBorderDisplayMode::Original)
+    {
+        renderer.clearSegmentBorderOverlay();
+        return true;
+    }
+
     segmesh::BorderCurveSettings borderCurveSettings{};
     borderCurveSettings.fitTolerance = static_cast<double>(uiState.borders.fitTolerance);
     borderCurveSettings.drawingTolerance = static_cast<double>(uiState.borders.drawingTolerance);
@@ -290,7 +336,7 @@ bool refreshSegmentationPreview(
     std::string& error
 )
 {
-    // A full refresh either publishes a complete preview or leaves it cleared.
+    // Publish valid segmentation even if the optional smoothed border fails.
     clearSegmentationPreview(renderer, session);
     error.clear();
     if (!uiState.rendering.showSegmentation || seedTriangles.empty())
@@ -330,14 +376,10 @@ bool refreshSegmentationPreview(
         return false;
     }
 
-    if (!refreshBorderPreview(renderer, mesh, triangleLabels, uiState, session, error))
-    {
-        clearSegmentationPreview(renderer, session);
-        return false;
-    }
-
     session.publishPreviewLabels(std::move(triangleLabels));
-    return true;
+    return refreshBorderPreview(
+        renderer, mesh, session.displayedTriangleLabels(), uiState, session, error
+    );
 }
 
 bool addSeedTriangle(
@@ -356,14 +398,16 @@ bool addSeedTriangle(
         return true;
     }
 
+    std::vector<uint32_t> newSeeds = selectedSeedTriangles;
+    newSeeds.push_back(triangleIndex);
     std::string seedError;
-    if (!renderer.setSeedTriangle(mesh, triangleIndex, seedError))
+    if (!renderer.setSeedTriangles(mesh, newSeeds, seedError))
     {
         error = seedError;
         return false;
     }
 
-    selectedSeedTriangles.push_back(triangleIndex);
+    selectedSeedTriangles = std::move(newSeeds);
     return refreshSegmentationPreview(
         renderer,
         mesh,
@@ -463,7 +507,6 @@ int main(int argc, char** argv)
     }
 
     glfwSetScrollCallback(window, onScroll);
-    glfwSetCharCallback(window, onChar);
 
     int width = 0;
     int height = 0;
@@ -492,10 +535,26 @@ int main(int argc, char** argv)
     }
 
     imguiCreate(18.0f);
+    ImGuiPlatformIO& imguiPlatformIo = ImGui::GetPlatformIO();
+    imguiPlatformIo.Platform_GetClipboardTextFn = getClipboardText;
+    imguiPlatformIo.Platform_SetClipboardTextFn = setClipboardText;
+    imguiPlatformIo.Platform_ClipboardUserData = window;
+    glfwSetCharCallback(window, onChar);
+    glfwSetKeyCallback(window, onKey);
 
     float modelRotation = 0.0f;
     segmesh::SegmentationSession session;
     segmesh::RendererUiState uiState{};
+    const std::filesystem::path presetRoot =
+        (modelDir.has_value() ? *modelDir : objPath.parent_path()) / "seed_presets";
+    segmesh::SeedPresetStore presetStore;
+    std::vector<std::string> seedPresetNames;
+    if (!presetStore.initialize(mesh, presetRoot, error)
+        || !presetStore.list(seedPresetNames, error))
+    {
+        uiState.seedPresetStatus = error;
+        uiState.seedPresetStatusIsError = true;
+    }
     std::mt19937 randomEngine(std::random_device{}());
     double previousMouseX = 0.0;
     double previousMouseY = 0.0;
@@ -523,6 +582,12 @@ int main(int argc, char** argv)
 
         if (width == 0 || height == 0)
         {
+            if (!glfwWindowShouldClose(window))
+            {
+                glfwWaitEvents();
+            }
+            previousTime = static_cast<float>(glfwGetTime());
+            glfwGetCursorPos(window, &previousMouseX, &previousMouseY);
             continue;
         }
 
@@ -551,17 +616,20 @@ int main(int argc, char** argv)
 
         const int32_t scroll = static_cast<int32_t>(std::lround(g_scrollDelta));
         g_scrollDelta = 0.0;
-        const int inputChar = g_inputChar;
-        g_inputChar = -1;
-
+        double mouseFramebufferX = mouseX;
+        double mouseFramebufferY = mouseY;
+        scaleCursorToFramebuffer(
+            window, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+            mouseX, mouseY, mouseFramebufferX, mouseFramebufferY
+        );
         imguiBeginFrame(
-            static_cast<int32_t>(mouseX),
-            static_cast<int32_t>(mouseY),
+            static_cast<int32_t>(mouseFramebufferX),
+            static_cast<int32_t>(mouseFramebufferY),
             mouseButtons,
             scroll,
             static_cast<uint16_t>(width),
             static_cast<uint16_t>(height),
-            inputChar,
+            -1,
             1
         );
 
@@ -581,6 +649,8 @@ int main(int argc, char** argv)
         const int previousMinFineSegmentTriangles = uiState.segmentation.minFineSegmentTriangles;
         const float previousBorderCurveFitTolerance = uiState.borders.fitTolerance;
         const float previousBorderCurveDrawingTolerance = uiState.borders.drawingTolerance;
+        const bool previousBordersVisible = uiState.borders.visible;
+        const segmesh::SegmentBorderDisplayMode previousBorderDisplayMode = uiState.borders.displayMode;
         const bool previousManualSegmentMerge = uiState.manualSegmentMerge;
         const std::vector<uint32_t>& seedsBeforeUi =
             session.activeSeeds(uiState.segmentation.automatic);
@@ -597,6 +667,8 @@ int main(int argc, char** argv)
             modelPaths,
             selectedModelIndex,
             objPath,
+            seedPresetNames,
+            session.activeSeedPresetName(),
             static_cast<uint32_t>(mesh.vertices.size()),
             static_cast<uint32_t>(mesh.indices.size() / 3),
             static_cast<uint32_t>(seedsBeforeUi.size()),
@@ -633,7 +705,7 @@ int main(int argc, char** argv)
         }
         const bool mouseOverUi = ImGui::MouseOverArea();
         const bool previewSettingsChanged = uiState.rendering.showSegmentation != previousShowSegmentation;
-        const bool automaticSegmentationChanged =
+        bool automaticSegmentationChanged =
             uiState.segmentation.automatic != previousAutomaticSegmentation;
         const bool automaticSegmentationModeChanged =
             uiState.segmentation.automaticMode != previousAutomaticSegmentationMode;
@@ -652,7 +724,9 @@ int main(int argc, char** argv)
             || uiState.segmentation.minFineSegmentTriangles != previousMinFineSegmentTriangles;
         const bool borderCurveSettingsChanged =
             uiState.borders.fitTolerance != previousBorderCurveFitTolerance
-            || uiState.borders.drawingTolerance != previousBorderCurveDrawingTolerance;
+            || uiState.borders.drawingTolerance != previousBorderCurveDrawingTolerance
+            || uiState.borders.visible != previousBordersVisible
+            || uiState.borders.displayMode != previousBorderDisplayMode;
         const bool shouldOrbitDrag = leftPressed && !mouseOverUi;
 
         if (shouldOrbitDrag && !orbitDragging)
@@ -693,6 +767,20 @@ int main(int argc, char** argv)
                 modelRotation = 0.0f;
                 session.resetForMesh();
                 uiState.manualSegmentMerge = false;
+                uiState.selectedSeedPresetIndex = -1;
+                uiState.seedPresetName.fill('\0');
+                seedPresetNames.clear();
+                std::string presetError;
+                if (!presetStore.initialize(mesh, presetRoot, presetError)
+                    || !presetStore.list(seedPresetNames, presetError))
+                {
+                    uiState.seedPresetStatus = presetError;
+                    uiState.seedPresetStatusIsError = true;
+                }
+                else
+                {
+                    uiState.seedPresetStatus.clear();
+                }
                 meshReloaded = true;
                 uiState.modelLoadError.clear();
             }
@@ -702,11 +790,70 @@ int main(int argc, char** argv)
             }
         }
 
-        bool activeSeedsChanged = false;
-        if (uiState.segmentation.automatic
+        bool presetSourceChanged = false;
+        bool regenerateAutomaticSeeds = false;
+        if (uiActions.requestLoadSeedPreset)
+        {
+            const int presetIndex = uiState.selectedSeedPresetIndex;
+            if (meshReloaded || presetIndex < 0
+                || static_cast<std::size_t>(presetIndex) >= seedPresetNames.size())
+            {
+                uiState.seedPresetStatus = "Select a preset for the current model.";
+                uiState.seedPresetStatusIsError = true;
+            }
+            else
+            {
+                const std::string name = seedPresetNames[static_cast<std::size_t>(presetIndex)];
+                std::vector<uint32_t> loadedSeeds;
+                std::string presetError;
+                if (!presetStore.load(name, loadedSeeds, presetError))
+                {
+                    uiState.seedPresetStatus = presetError;
+                    uiState.seedPresetStatusIsError = true;
+                }
+                else if (!syncDisplayedSeedTriangles(renderer, mesh, loadedSeeds, presetError))
+                {
+                    uiState.seedPresetStatus = presetError;
+                    uiState.seedPresetStatusIsError = true;
+                }
+                else
+                {
+                    session.activateSeedPreset(name, std::move(loadedSeeds));
+                    uiState.manualSegmentMerge = false;
+                    uiState.rendering.showSegmentation = true;
+                    uiState.modelLoadError.clear();
+                    uiState.seedPresetStatus = "Loaded seed preset: " + name;
+                    uiState.seedPresetStatusIsError = false;
+                    presetSourceChanged = true;
+                }
+            }
+        }
+        else if (uiActions.requestEditSeedPreset && session.hasSeedPreset())
+        {
+            session.editSeedPresetManually();
+            uiState.segmentation.automatic = false;
+            uiState.modelLoadError.clear();
+            uiState.seedPresetStatus = "Saved seeds copied to manual placement.";
+            uiState.seedPresetStatusIsError = false;
+            presetSourceChanged = true;
+        }
+        else if (uiActions.requestRegenerateSeedPreset && session.hasSeedPreset())
+        {
+            session.clearSeedPreset();
+            uiState.segmentation.automatic = true;
+            uiState.seedPresetStatus = "Regenerating automatic seeds.";
+            uiState.seedPresetStatusIsError = false;
+            regenerateAutomaticSeeds = true;
+            presetSourceChanged = true;
+        }
+        automaticSegmentationChanged =
+            uiState.segmentation.automatic != previousAutomaticSegmentation;
+
+        bool activeSeedsChanged = presetSourceChanged;
+        if (uiState.segmentation.automatic && !session.hasSeedPreset()
             && (meshReloaded || automaticSegmentationChanged || automaticSegmentationModeChanged
                 || segmentationModelChanged
-                || automaticSeedCountChanged))
+                || automaticSeedCountChanged || regenerateAutomaticSeeds))
         {
             std::string autoSeedError;
             if (rebuildAutomaticSeeds(
@@ -723,9 +870,15 @@ int main(int argc, char** argv)
             else
             {
                 uiState.modelLoadError = autoSeedError;
+                if (regenerateAutomaticSeeds)
+                {
+                    uiState.seedPresetStatus = "Automatic seed generation failed: " + autoSeedError;
+                    uiState.seedPresetStatusIsError = true;
+                }
             }
         }
-        else if (uiState.segmentation.automatic && automaticStepSettingsChanged)
+        else if (uiState.segmentation.automatic && !session.hasSeedPreset()
+            && automaticStepSettingsChanged)
         {
             std::string stepError;
             if (syncAutomaticSeedPrefix(
@@ -768,7 +921,7 @@ int main(int argc, char** argv)
             || segmentationModelChanged
             || automaticSeedCountChanged
             || automaticStepSettingsChanged
-            || mergeSettingsChanged;
+            || mergeSettingsChanged || presetSourceChanged;
         if (segmentationBasisChanged)
         {
             session.clearManualMerges();
@@ -820,7 +973,8 @@ int main(int argc, char** argv)
                 );
             }
 
-            if ((uiState.manualSegmentMerge || !uiState.segmentation.automatic)
+            if ((uiState.manualSegmentMerge
+                    || (!uiState.segmentation.automatic && !session.hasSeedPreset()))
                 && rightPressed && !previousRightPressed)
             {
                 double mouseFramebufferX = mouseX;
@@ -923,7 +1077,8 @@ int main(int argc, char** argv)
 
         const bool segmentationPreviewChanged =
             previewSettingsChanged || meshReloaded || activeSeedsChanged || mergeSettingsChanged
-            || segmentationModelChanged || manualMergeHistoryChanged;
+            || segmentationModelChanged || automaticSegmentationChanged
+            || automaticSegmentationModeChanged || manualMergeHistoryChanged;
         if (segmentationPreviewChanged || borderCurveSettingsChanged)
         {
             std::string previewError;
@@ -953,6 +1108,11 @@ int main(int argc, char** argv)
             if (!refreshed)
             {
                 uiState.modelLoadError = previewError;
+                if (presetSourceChanged)
+                {
+                    uiState.seedPresetStatus = "Seed preview failed: " + previewError;
+                    uiState.seedPresetStatusIsError = true;
+                }
             }
             else if (manualMergeHistoryChanged)
             {
@@ -1011,6 +1171,46 @@ int main(int argc, char** argv)
                 else
                 {
                     uiState.modelLoadError = seedError;
+                }
+            }
+        }
+
+        if (uiActions.requestSaveSeedPreset || uiActions.requestOverwriteSeedPreset)
+        {
+            const bool overwrite = uiActions.requestOverwriteSeedPreset;
+            const int presetIndex = uiState.selectedSeedPresetIndex;
+            if (overwrite && (presetIndex < 0
+                || static_cast<std::size_t>(presetIndex) >= seedPresetNames.size()))
+            {
+                uiState.seedPresetStatus = "Select an existing preset to overwrite.";
+                uiState.seedPresetStatusIsError = true;
+            }
+            else
+            {
+                const std::string name = overwrite
+                    ? seedPresetNames[static_cast<std::size_t>(presetIndex)]
+                    : std::string(uiState.seedPresetName.data());
+                const std::vector<uint32_t>& currentSeeds =
+                    session.activeSeeds(uiState.segmentation.automatic);
+                std::string presetError;
+                if (!presetStore.save(name, currentSeeds, overwrite, presetError))
+                {
+                    uiState.seedPresetStatus = presetError;
+                    uiState.seedPresetStatusIsError = true;
+                }
+                else if (!presetStore.list(seedPresetNames, presetError))
+                {
+                    uiState.seedPresetStatus = "Preset saved, but the list could not be refreshed: " + presetError;
+                    uiState.seedPresetStatusIsError = true;
+                }
+                else
+                {
+                    const auto selected = std::find(seedPresetNames.begin(), seedPresetNames.end(), name);
+                    uiState.selectedSeedPresetIndex = selected == seedPresetNames.end()
+                        ? -1
+                        : static_cast<int>(selected - seedPresetNames.begin());
+                    uiState.seedPresetStatus = (overwrite ? "Overwrote seed preset: " : "Saved seed preset: ") + name;
+                    uiState.seedPresetStatusIsError = false;
                 }
             }
         }
